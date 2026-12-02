@@ -96,6 +96,20 @@ hr{border:0;border-top:1px dashed var(--rule);margin:4px 0}
 .vlist small{color:var(--muted);font-size:13px}
 .vlist .days{margin:2px 0 0;padding:0;list-style:none;display:flex;flex-direction:column;gap:2px;font-size:13px}
 .vlist .days b{display:inline-block;min-width:44px}
+/* 1日の流れ（タイムライン 2026-12-02） */
+.tl{position:relative;padding-left:20px}
+.tl::before{content:'';position:absolute;left:6px;top:0;bottom:-12px;width:3px;background:var(--rule)}
+.tl:last-child::before{bottom:0}
+.tl::after{content:'';position:absolute;left:0;top:15px;width:15px;height:15px;border-radius:50%;background:var(--paper);border:3px solid var(--muted)}
+.tl.u::after{border-color:var(--blue)}
+.tl.gap::after{display:none}
+.gapbar{display:flex;align-items:center;gap:10px;font-size:13px;color:var(--muted);padding:2px 0;flex-wrap:wrap}
+.gapbar button{font:inherit;font-size:13px;border:1.5px dashed var(--rule);background:transparent;color:var(--muted);border-radius:99px;padding:2px 10px;cursor:pointer}
+.tline{display:grid;grid-template-columns:1fr auto 1fr auto;gap:6px;align-items:center}
+.tline select{padding:8px 6px;font-weight:700}
+.tline .dur{color:var(--blue);font-weight:700;min-width:44px;text-align:right}
+.worker b{cursor:pointer}
+.vlist .tm{display:inline-block;min-width:92px;color:var(--muted);font-size:13px}
 </style>
 </head>
 <body>
@@ -109,8 +123,8 @@ hr{border:0;border-top:1px dashed var(--rule);margin:4px 0}
     </div>
     <button type="button" class="second" id="openHist">これまでの入力を見る・直す</button>
     <button type="button" class="second" id="openView">みんなの情報を見る（進行表・売上・日報）</button>
-    <h2>今日の仕事</h2>
-    <p class="note" id="empty">下のボタンで、仕事を1件ずつ足してください。</p>
+    <h2>今日の仕事（1日の流れ）</h2>
+    <p class="note" id="empty">下のボタンで、朝からの仕事を順に足してください。開始・終了の時刻を入れると時間が出ます（12〜13時の昼休みは引きます）。</p>
     <div id="entries" style="display:flex;flex-direction:column;gap:12px"></div>
     <div class="field">
       <span class="label">仕事を追加</span>
@@ -192,14 +206,35 @@ function toast(t, ms) { var e = $('toast'); e.textContent = t; e.hidden = false;
 function store(k, v) { try { if (v === undefined) return localStorage.getItem(k); localStorage.setItem(k, v); } catch (e) { return null; } }
 function today() { var d = new Date(); d.setMinutes(d.getMinutes() - d.getTimezoneOffset()); return d.toISOString().slice(0, 10); }
 function fail(e) { if (!INIT) $('loading').textContent = '読み込めませんでした。電波の良い所で、ページを開き直してください（' + (e && e.message || e) + '）'; else $('loading').hidden = true; toast('エラー: ' + (e && e.message || e), 6000); $('save').disabled = false; $('save').textContent = '日報を送る'; }
+/* 時刻（30分きざみ）。時間＝終了−開始。12〜13時にかかる分は昼休みとして引く（2026-12-02） */
+var TIMES = (function () { var a = []; for (var m = 5 * 60; m <= 22 * 60; m += 30) a.push(Math.floor(m / 60) + ':' + (m % 60 ? '30' : '00')); return a; })();
+function mins(t) { var m = /^(\d{1,2}):(\d{2})$/.exec(t || ''); return m ? Number(m[1]) * 60 + Number(m[2]) : null; }
+function hmOf(n) { return Math.floor(n / 60) + ':' + (n % 60 < 10 ? '0' : '') + n % 60; }
+function dur(f, t) { var a = mins(f), b = mins(t); if (a === null || b === null || b <= a) return 0; var lunch = Math.max(0, Math.min(b, 780) - Math.max(a, 720)); return Math.round((b - a - lunch) / 30) / 2; }
+function slotOf(f, t) { var a = mins(f), b = mins(t); if (a === null) return ''; if (b === null) b = a + 60; return b <= 780 ? '午前' : a >= 720 ? '午後' : '終日'; }
+function lastEnd() { var m = null; entries.forEach(function (e) { var x = mins(e.to); if (x !== null && (m === null || x > m)) m = x; }); return m === null ? '8:00' : hmOf(m); }
+function withTime(e, from, to) { e.from = from || lastEnd(); e.to = to || hmOf(Math.min(mins(e.from) + 60, 22 * 60)); return e; }
+function timeSel(v, k) {
+  return '<select data-time="' + k + '" aria-label="' + (k === 'from' ? '開始' : '終了') + '"><option value="">--:--</option>' +
+    (v && TIMES.indexOf(v) === -1 ? '<option selected>' + esc(v) + '</option>' : '') +
+    TIMES.map(function (t) { return '<option' + (t === v ? ' selected' : '') + '>' + t + '</option>'; }).join('') + '</select>';
+}
+function applyDur(e) {   // 時刻を変えたら、売上の作業者の時間をその長さにそろえる（あとで±で直せる）
+  if (e.t !== 'u') return;
+  var d = dur(e.from, e.to); if (!d) return;
+  var on = INIT.workers.filter(function (n) { return e.hours[n] > 0; });
+  if (!on.length && INIT.workers.indexOf($('nm').value) !== -1) on = [$('nm').value];
+  on.forEach(function (n) { e.hours[n] = d; });
+}
+function timeLabel(e) { return e.from ? esc(e.from) + (e.to ? '〜' + esc(e.to) : '') : esc(e.slot || ''); }
 function hoursText(h) { return INIT.workers.filter(function (n) { return h && h[n] > 0; }).map(function (n) { return n + ' ' + h[n] + 'h'; }).join('・'); }
 function showDone(name, date) {
   var d = date.split('-');
   $('doneWho').textContent = name + '　' + Number(d[1]) + '月' + Number(d[2]) + '日の日報';
   $('doneList').innerHTML = entries.length ? entries.map(function (e) {
-    if (e.t === 'u') return '<li class="u"><b>売上' + (e.status === '継続中' ? '・継続中' : '・完了') + '</b>　' + esc(e.customer) + (e.work ? '（' + esc(e.work) + '）' : '') +
+    if (e.t === 'u') return '<li class="u"><b>' + (e.from ? timeLabel(e) + '　' : '') + '売上' + (e.status === '継続中' ? '・継続中' : '・完了') + '</b>　' + esc(e.customer) + (e.work ? '（' + esc(e.work) + '）' : '') +
       '<small>' + esc(hoursText(e.hours) || '作業者なし') + (e.parts && e.parts.filter(function (p) { return p.name; }).length ? '　部材 ' + e.parts.filter(function (p) { return p.name; }).length + '点' : '') + '</small></li>';
-    return '<li><b>作業</b>　' + esc(e.slot) + ' ' + esc(e.text || '') + '<small>' + esc(e.status || '') + '</small></li>';
+    return '<li><b>' + (timeLabel(e) ? timeLabel(e) + '　' : '') + '作業</b>　' + esc(e.text || '') + '<small>' + esc(e.status || '') + '</small></li>';
   }).join('') : '<li>仕事の入力はありません</li>';
   $('f').hidden = true; $('done').hidden = false;
   window.scrollTo(0, 0);
@@ -280,7 +315,7 @@ function showDay(r) {
   $('tpm').value = n ? n['明日午後の予定'] : '';
   $('trb').value = n ? n['困りごと・連絡'] : '';
   entries = r.works.map(function (w) {
-    return { t: 's', slot: w['時間帯'], text: w['作業内容'], categories: w['作業区分'] ? w['作業区分'].split(', ') : [], status: w['完了状況'] };
+    return { t: 's', slot: w['時間帯'], from: w['開始'] || '', to: w['終了'] || '', text: w['作業内容'], categories: w['作業区分'] ? w['作業区分'].split(', ') : [], status: w['完了状況'] };
   }).concat(r.sales.filter(function (s) { return !(s.status === '継続中' && s.date < $('d').value && !s.note); })
     .map(function (s) { s.t = 'u'; return s; }));
   OPEN = r.open || [];
@@ -372,8 +407,9 @@ var viewHtml = {
   nippou: function (r) {
     var html = r.people.map(function (p) {
       return '<li><div class="top"><b>' + esc(p.name) + '</b>' + (p.sent ? '<span class="badge ok">送信済み</span>' : '<span class="badge ng">日報未送信</span>') + '</div>' +
-        p.works.map(function (w) { return '<span>作業　' + esc(w.slot ? w.slot + '　' : '') + esc(w.text) + (w.status && w.status !== 'すべて完了' ? '<small>（' + esc(w.status) + '）</small>' : '') + '</span>'; }).join('') +
-        p.sales.map(function (s) { return '<span>売上　' + esc(s.customer) + (s.work ? '（' + esc(s.work) + '）' : '') + (s.status === '継続中' ? ' <span class="badge ok">継続中</span>' : '') + '</span>'; }).join('') +
+        p.works.map(function (w) { return { k: mins(w.from), h: '<span><span class="tm">' + timeLabel(w) + '</span>作業　' + esc(w.text) + (w.status && w.status !== 'すべて完了' ? '<small>（' + esc(w.status) + '）</small>' : '') + '</span>' }; })
+          .concat(p.sales.map(function (s) { return { k: mins(s.from), h: '<span><span class="tm">' + timeLabel(s) + '</span>売上　' + esc(s.customer) + (s.work ? '（' + esc(s.work) + '）' : '') + (s.status === '継続中' ? ' <span class="badge ok">継続中</span>' : '') + '</span>' }; }))
+          .sort(function (a, b) { return (a.k === null ? 9999 : a.k) - (b.k === null ? 9999 : b.k); }).map(function (x) { return x.h; }).join('') +
         (p.am || p.pm ? '<small>明日　午前 ' + esc(p.am || '—') + '／午後 ' + esc(p.pm || '—') + '</small>' : '') +
         (p.trouble ? '<small style="color:var(--red)">困りごと・連絡　' + esc(p.trouble) + '</small>' : '') + '</li>';
     });
@@ -396,8 +432,10 @@ $('histClose').onclick = function () { $('hist').hidden = true; $('f').hidden = 
 $('d').onchange = load;
 
 function newSale() { return { t: 'u', id: '', customer: '', code: '', work: '', note: '', status: '完了', hours: {}, parts: [{ name: '', qty: '1', price: '' }] }; }
-$('addU').onclick = function () { var s = newSale(); var me = $('nm').value; if (INIT.workers.indexOf(me) !== -1) s.hours[me] = 1; entries.push(s); draw(); };
-$('addS').onclick = function () { entries.push({ t: 's', slot: '午前', text: '', categories: [], status: 'すべて完了' }); draw(); };
+function addSale(from, to) { var s = withTime(newSale(), from, to); var me = $('nm').value; if (INIT.workers.indexOf(me) !== -1) s.hours[me] = dur(s.from, s.to) || 1; entries.push(s); dirty = true; draw(); }
+function addWork(from, to) { entries.push(withTime({ t: 's', slot: '', text: '', categories: [], status: 'すべて完了' }, from, to)); dirty = true; draw(); }
+$('addU').onclick = function () { addSale(); };
+$('addS').onclick = function () { addWork(); };
 
 /* 継続中の現場を選ぶ（お客様名などを打ち直さない 2026-11-21）。同じ売上の続きとして入る */
 function drawOpen() {
@@ -413,6 +451,7 @@ function drawOpen() {
     b.onclick = function () {
       var s = JSON.parse(JSON.stringify(list[Number(b.dataset.open)])); s.t = 'u'; s.note = ''; s.picked = true;
       s.hours = s.hours || {}; if (!s.parts || !s.parts.length) s.parts = [{ name: '', qty: '1', price: '' }];
+      if (!s.from) { withTime(s); var me = $('nm').value; if (INIT.workers.indexOf(me) !== -1 && !s.hours[me]) s.hours[me] = dur(s.from, s.to) || 1; }
       entries.push(s); dirty = true; draw();
       var els = $('entries').children; if (els.length) els[els.length - 1].scrollIntoView({ behavior: 'smooth', block: 'start' });
       toast('続きの現場を入れました。この日の作業者・時間・部材を入れてください（合計は請求書を作るときに足します）', 5000);
@@ -424,16 +463,30 @@ function draw() {
   drawOpen();
   var box = $('entries'); box.innerHTML = '';
   $('empty').hidden = entries.length > 0;
+  entries.sort(function (a, b) { var x = mins(a.from), y = mins(b.from); return (x === null ? 9999 : x) - (y === null ? 9999 : y); });
+  var prevEnd = null;
   entries.forEach(function (e, i) {
+    var st0 = mins(e.from);
+    if (prevEnd !== null && st0 !== null && dur(hmOf(prevEnd), e.from) >= 0.5) {   // 空いている時間。押すとそこに足せる
+      var g = document.createElement('div'); g.className = 'tl gap';
+      var gf = hmOf(prevEnd), gt = e.from;
+      g.innerHTML = '<div class="gapbar">' + gf + '〜' + esc(gt) + ' 空き <button type="button">＋売上</button><button type="button">＋作業</button></div>';
+      var gb = g.querySelectorAll('button');
+      gb[0].onclick = function () { addSale(gf, gt); }; gb[1].onclick = function () { addWork(gf, gt); };
+      box.appendChild(g);
+    }
+    if (mins(e.to) !== null) prevEnd = Math.max(prevEnd || 0, mins(e.to));
+    var wrap = document.createElement('div');
+    wrap.className = 'tl' + (e.t === 'u' ? ' u' : '');
     var el = document.createElement('div');
     el.className = 'entry' + (e.t === 'u' ? ' uri' : '');
+    var tline = '<div class="tline">' + timeSel(e.from, 'from') + '<span>〜</span>' + timeSel(e.to, 'to') + '<span class="dur">' + (dur(e.from, e.to) ? dur(e.from, e.to) + 'h' : '') + '</span></div>';
     var me = $('nm').value;
     var who = e.t === 'u' && e.enteredBy ? '<span class="who">' + esc(e.enteredBy) + 'が入力' + (e.updatedBy && e.updatedBy !== e.enteredBy ? '・' + esc(e.updatedBy) + 'が修正' : '') + (e.invoice === '作成済み' ? '・請求書作成済み' : '') + '</span>' : '';
     var head = '<div class="hd"><span class="tag ' + (e.t === 'u' ? 'uri">' : 'sagyo">') + (i + 1) + '．' + (e.t === 'u' ? '売上' : '作業') + '</span>' + who + '<button type="button" class="link" data-del>' + (e.t === 'u' && (e.picked || e.date && e.date < $('d').value) ? '閉じる（今日は作業なし）' : 'この行を消す') + '</button></div>' + (e.message ? '<div class="msg">' + esc(e.message) + '</div>' : '');
     if (e.t === 's') {
-      el.innerHTML = head +
-        '<div class="grid2" style="grid-template-columns:96px 1fr"><select data-k="slot" aria-label="時間帯">' + INIT.slots.map(function (v) { return '<option' + (v === e.slot ? ' selected' : '') + '>' + v + '</option>'; }).join('') + '</select>' +
-        '<input data-k="text" aria-label="作業内容" value="' + esc(e.text) + '" placeholder="例 配送、保安点検、事務作業"></div>' +
+      el.innerHTML = head + tline +
+        '<input data-k="text" aria-label="作業内容" value="' + esc(e.text) + '" placeholder="例 配送、保安点検、事務作業">' +
         '<div class="chips">' + INIT.categories.map(function (c) { return '<label><input type="checkbox" value="' + c + '"' + (e.categories.indexOf(c) !== -1 ? ' checked' : '') + '>' + c + '</label>'; }).join('') + '</div>' +
         '<select data-k="status" aria-label="完了状況">' + INIT.statuses.map(function (v) { return '<option' + (v === e.status ? ' selected' : '') + '>' + v + '</option>'; }).join('') + '</select>';
       el.querySelectorAll('.chips input').forEach(function (c) {
@@ -446,7 +499,7 @@ function draw() {
       var tp = (e.totalParts || []).filter(function (p) { return p.name; });
       var sub = 'style="display:block;margin:-2px 0 6px;opacity:.75"';
       var from = e.date && e.date < $('d').value ? '<div class="msg" style="color:var(--ink)">' + Number(e.date.slice(5, 7)) + '/' + Number(e.date.slice(8)) + 'から続いている現場です。終わったら「完了」にしてください</div>' : '';
-      el.innerHTML = head + from +
+      el.innerHTML = head + tline + from +
         '<div class="field"><span class="label">この現場は</span><div class="seg">' +
         '<button type="button" data-st="完了"' + (st === '完了' ? ' class="on"' : '') + '>完了</button>' +
         '<button type="button" data-st="継続中"' + (st === '継続中' ? ' class="on"' : '') + '>継続中（後日も続く）</button></div></div>' +
@@ -467,6 +520,7 @@ function draw() {
         row.className = 'worker' + (h > 0 ? ' on' : '');
         row.innerHTML = '<div><b>' + n + '</b></div><div class="step"><button type="button" aria-label="' + n + 'を減らす">−</button><output>' + (h ? h + 'h' : '—') + '</output><button type="button" aria-label="' + n + 'を増やす">＋</button></div>';
         var b = row.querySelectorAll('button');
+        row.querySelector('b').onclick = function () { e.hours[n] = h > 0 ? 0 : (dur(e.from, e.to) || 1); dirty = true; draw(); };   // 名前を押すと入れる/外す
         b[0].onclick = function () { e.hours[n] = Math.max(0, h - 0.5); dirty = true; draw(); };
         b[1].onclick = function () { e.hours[n] = h + 0.5; dirty = true; draw(); };
         wbox.appendChild(row);
@@ -488,6 +542,13 @@ function draw() {
     var ci = el.querySelector('[data-k="customer"]');
     if (ci) { ci.addEventListener('input', function () { suggest('custs', ci.value); }); ci.addEventListener('focus', function () { suggest('custs', ci.value); }); }
     el.querySelectorAll('[data-st]').forEach(function (b) { b.onclick = function () { e.status = b.dataset.st; dirty = true; draw(); }; });
+    el.querySelectorAll('[data-time]').forEach(function (sel) {
+      sel.onchange = function () {
+        e[sel.dataset.time] = sel.value;
+        if (sel.dataset.time === 'from' && e.from && (mins(e.to) === null || mins(e.to) <= mins(e.from))) e.to = hmOf(Math.min(mins(e.from) + 60, 22 * 60));
+        applyDur(e); dirty = true; draw();
+      };
+    });
     el.querySelector('[data-del]').onclick = function () {
       if (e.t === 'u' && (e.picked || e.date && e.date < $('d').value)) { entries.splice(i, 1); draw(); return; }   // 継続中から開いただけ。売上は消さずに1行の一覧へ戻す
       if (e.t === 'u' && e.id) {
@@ -497,7 +558,8 @@ function draw() {
       }
       entries.splice(i, 1); draw();
     };
-    box.appendChild(el);
+    wrap.appendChild(el);
+    box.appendChild(wrap);
   });
 }
 
@@ -510,9 +572,9 @@ $('save').onclick = function () {
   $('save').disabled = true; $('save').textContent = '送信中…';
   var payload = {
     name: name, date: $('d').value, tomorrowAm: $('tam').value, tomorrowPm: $('tpm').value, trouble: $('trb').value,
-    works: entries.filter(function (e) { return e.t === 's'; }),
+    works: entries.filter(function (e) { return e.t === 's'; }).map(function (e) { return Object.assign({}, e, { slot: slotOf(e.from, e.to) || e.slot || '' }); }),
     sales: entries.filter(function (e) { return e.t === 'u'; }).map(function (e) {
-      return { id: e.id, baseUpdated: e.baseUpdated, customer: e.customer, code: e.code, work: e.work, note: e.note || '', status: e.status === '継続中' ? '継続中' : '完了', hours: e.hours, parts: e.parts };
+      return { id: e.id, baseUpdated: e.baseUpdated, customer: e.customer, code: e.code, work: e.work, note: e.note || '', status: e.status === '継続中' ? '継続中' : '完了', hours: e.hours, parts: e.parts, from: e.from || '', to: e.to || '' };
     })
   };
   run.withSuccessHandler(function (r) {
