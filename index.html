@@ -258,7 +258,7 @@ function showDone(name, date) {
   $('doneList').innerHTML = entries.length ? entries.map(function (e) {
     if (e.t === 'u') return '<li class="u"><b>' + (e.from ? timeLabel(e) + '　' : '') + '売上' + (e.status === '継続中' ? '・継続中' : '・完了') + '</b>　' + esc(e.customer) + (e.work ? '（' + esc(e.work) + '）' : '') +
       '<small>' + esc(hoursText(e.hours) || '作業者なし') + (e.parts && e.parts.filter(function (p) { return p.name; }).length ? '　部材 ' + e.parts.filter(function (p) { return p.name; }).length + '点' : '') + '</small></li>';
-    return '<li><b>' + (timeLabel(e) ? timeLabel(e) + '　' : '') + '作業</b>　' + esc(e.text || '') + '<small>' + esc(e.status || '') + '</small></li>';
+    return '<li><b>' + (timeLabel(e) ? timeLabel(e) + '　' : '') + '作業</b>　' + (e.customer ? esc(e.customer) + '　' : '') + esc(e.text || '') + '<small>' + esc(e.status || '') + '</small></li>';
   }).join('') : '<li>仕事の入力はありません</li>';
   $('f').hidden = true; $('done').hidden = false;
   window.scrollTo(0, 0);
@@ -339,7 +339,7 @@ function showDay(r) {
   $('tpm').value = n ? n['明日午後の予定'] : '';
   $('trb').value = n ? n['困りごと・連絡'] : '';
   entries = r.works.map(function (w) {
-    return { t: 's', slot: w['時間帯'], from: w['開始'] || '', to: w['終了'] || '', text: w['作業内容'], categories: w['作業区分'] ? w['作業区分'].split(', ') : [], status: w['完了状況'] };
+    return { t: 's', slot: w['時間帯'], from: w['開始'] || '', to: w['終了'] || '', customer: w['お客様'] || '', text: w['作業内容'], categories: w['作業区分'] ? w['作業区分'].split(', ') : [], status: w['完了状況'] };
   }).concat(r.sales.filter(function (s) { return !(s.status === '継続中' && s.date < $('d').value && !s.note); })
     .map(function (s) { s.t = 'u'; return s; }));
   OPEN = r.open || [];
@@ -431,7 +431,7 @@ var viewHtml = {
   nippou: function (r) {
     var html = r.people.map(function (p) {
       return '<li><div class="top"><b>' + esc(p.name) + '</b>' + (p.sent ? '<span class="badge ok">送信済み</span>' : '<span class="badge ng">日報未送信</span>') + '</div>' +
-        p.works.map(function (w) { return { k: mins(w.from), h: '<span><span class="tm">' + timeLabel(w) + '</span>作業　' + esc(w.text) + (w.status && w.status !== 'すべて完了' ? '<small>（' + esc(w.status) + '）</small>' : '') + '</span>' }; })
+        p.works.map(function (w) { return { k: mins(w.from), h: '<span><span class="tm">' + timeLabel(w) + '</span>作業　' + (w.customer ? esc(w.customer) + '　' : '') + esc(w.text) + (w.status && w.status !== 'すべて完了' ? '<small>（' + esc(w.status) + '）</small>' : '') + '</span>' }; })
           .concat(p.sales.map(function (s) { return { k: mins(s.from), h: '<span><span class="tm">' + timeLabel(s) + '</span>売上　' + esc(s.customer) + (s.work ? '（' + esc(s.work) + '）' : '') + (s.status === '継続中' ? ' <span class="badge ok">継続中</span>' : '') + '</span>' }; }))
           .sort(function (a, b) { return (a.k === null ? 9999 : a.k) - (b.k === null ? 9999 : b.k); }).map(function (x) { return x.h; }).join('') +
         (p.am || p.pm ? '<small>明日　午前 ' + esc(p.am || '—') + '／午後 ' + esc(p.pm || '—') + '</small>' : '') +
@@ -511,7 +511,8 @@ function draw() {
     var head = '<div class="hd"><span class="tag ' + (e.t === 'u' ? 'uri">' : 'sagyo">') + (i + 1) + '．' + (e.t === 'u' ? '売上' : '作業') + '</span>' + who + '<button type="button" class="link" data-del>' + (e.t === 'u' && (e.picked || e.date && e.date < $('d').value) ? '閉じる（今日は作業なし）' : 'この行を消す') + '</button></div>' + (e.message ? '<div class="msg">' + esc(e.message) + '</div>' : '');
     if (e.t === 's') {
       el.innerHTML = head + tline +
-        '<input data-k="text" aria-label="作業内容" value="' + esc(e.text) + '" placeholder="例 配送、保安点検、事務作業">' +
+        '<div class="grid2"><div class="field"><label class="label">お客様（お客様先なら）</label><input list="custs" data-k="customer" value="' + esc(e.customer || '') + '" placeholder="なければ空欄"></div>' +
+        '<div class="field"><label class="label">作業内容</label><input data-k="text" value="' + esc(e.text) + '" placeholder="例 配送、保安点検、事務作業"></div></div>' +
         '<div class="chips">' + INIT.categories.map(function (c) { return '<label><input type="checkbox" value="' + c + '"' + (e.categories.indexOf(c) !== -1 ? ' checked' : '') + '>' + c + '</label>'; }).join('') + '</div>' +
         '<select data-k="status" aria-label="完了状況">' + INIT.statuses.map(function (v) { return '<option' + (v === e.status ? ' selected' : '') + '>' + v + '</option>'; }).join('') + '</select>';
       el.querySelectorAll('.chips input').forEach(function (c) {
