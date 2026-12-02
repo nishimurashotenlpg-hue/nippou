@@ -107,7 +107,10 @@ hr{border:0;border-top:1px dashed var(--rule);margin:4px 0}
 .gapbar button{font:inherit;font-size:13px;border:1.5px dashed var(--rule);background:transparent;color:var(--muted);border-radius:99px;padding:2px 10px;cursor:pointer}
 .tline{display:grid;grid-template-columns:1fr auto 1fr auto;gap:6px;align-items:center}
 .tline select{padding:8px 6px;font-weight:700}
-.tline .dur{color:var(--blue);font-weight:700;min-width:44px;text-align:right}
+.tline .dur{color:var(--blue);font-weight:700;min-width:44px;text-align:right;line-height:1.2}
+.tline .dur small{display:block;font-size:11px;color:var(--red);font-weight:700}
+.daysum{font-size:14px;color:var(--muted);padding-left:20px}
+.daysum b{color:var(--ink)}
 .worker b{cursor:pointer}
 .vlist .tm{display:inline-block;min-width:92px;color:var(--muted);font-size:13px}
 </style>
@@ -124,7 +127,8 @@ hr{border:0;border-top:1px dashed var(--rule);margin:4px 0}
     <button type="button" class="second" id="openHist">これまでの入力を見る・直す</button>
     <button type="button" class="second" id="openView">みんなの情報を見る（進行表・売上・日報）</button>
     <h2>今日の仕事（1日の流れ）</h2>
-    <p class="note" id="empty">下のボタンで、朝からの仕事を順に足してください。開始・終了の時刻を入れると時間が出ます（12〜13時の昼休みは引きます）。</p>
+    <p class="note" id="empty">下のボタンで、朝からの仕事を順に足してください。開始・終了の時刻を入れると時間が出ます（勤務は8〜18時。12〜13時の昼休みは引きます。前後は早出・残業として出ます）。</p>
+    <p class="daysum" id="daysum" hidden></p>
     <div id="entries" style="display:flex;flex-direction:column;gap:12px"></div>
     <div class="field">
       <span class="label">仕事を追加</span>
@@ -211,13 +215,33 @@ var TIMES = (function () { var a = []; for (var m = 5 * 60; m <= 22 * 60; m += 3
 function mins(t) { var m = /^(\d{1,2}):(\d{2})$/.exec(t || ''); return m ? Number(m[1]) * 60 + Number(m[2]) : null; }
 function hmOf(n) { return Math.floor(n / 60) + ':' + (n % 60 < 10 ? '0' : '') + n % 60; }
 function dur(f, t) { var a = mins(f), b = mins(t); if (a === null || b === null || b <= a) return 0; var lunch = Math.max(0, Math.min(b, 780) - Math.max(a, 720)); return Math.round((b - a - lunch) / 30) / 2; }
+var WORK_FROM = 8 * 60, WORK_TO = 18 * 60;   // 勤務は基本 8〜18時（2026-12-02 CEO）。前は早出、後は残業
+function extra(f, t) {   // { early: 早出h, late: 残業h }
+  var a = mins(f), b = mins(t);
+  if (a === null || b === null || b <= a) return { early: 0, late: 0 };
+  return { early: Math.max(0, Math.min(b, WORK_FROM) - a) / 60, late: Math.max(0, b - Math.max(a, WORK_TO)) / 60 };
+}
+function extraText(x) { return [x.early ? '早出' + x.early + 'h' : '', x.late ? '残業' + x.late + 'h' : ''].filter(String).join('・'); }
 function slotOf(f, t) { var a = mins(f), b = mins(t); if (a === null) return ''; if (b === null) b = a + 60; return b <= 780 ? '午前' : a >= 720 ? '午後' : '終日'; }
-function lastEnd() { var m = null; entries.forEach(function (e) { var x = mins(e.to); if (x !== null && (m === null || x > m)) m = x; }); return m === null ? '8:00' : hmOf(m); }
+function lastEnd() { var m = null; entries.forEach(function (e) { var x = mins(e.to); if (x !== null && (m === null || x > m)) m = x; }); return m === null ? hmOf(WORK_FROM) : hmOf(m); }
+/* この日の自分の時間（重なりは1回だけ数える。昼休みは引く） */
+function daySummary() {
+  var iv = entries.map(function (e) { return [mins(e.from), mins(e.to)]; }).filter(function (x) { return x[0] !== null && x[1] !== null && x[1] > x[0]; })
+    .sort(function (a, b) { return a[0] - b[0]; });
+  var merged = [];
+  iv.forEach(function (x) { var l = merged[merged.length - 1]; if (l && x[0] <= l[1]) l[1] = Math.max(l[1], x[1]); else merged.push([x[0], x[1]]); });
+  var h = 0, ex = { early: 0, late: 0 };
+  merged.forEach(function (x) { h += dur(hmOf(x[0]), hmOf(x[1])); var e = extra(hmOf(x[0]), hmOf(x[1])); ex.early += e.early; ex.late += e.late; });
+  return merged.length ? { from: hmOf(merged[0][0]), to: hmOf(merged[merged.length - 1][1]), h: h, ex: ex } : null;
+}
 function withTime(e, from, to) { e.from = from || lastEnd(); e.to = to || hmOf(Math.min(mins(e.from) + 60, 22 * 60)); return e; }
 function timeSel(v, k) {
   return '<select data-time="' + k + '" aria-label="' + (k === 'from' ? '開始' : '終了') + '"><option value="">--:--</option>' +
     (v && TIMES.indexOf(v) === -1 ? '<option selected>' + esc(v) + '</option>' : '') +
-    TIMES.map(function (t) { return '<option' + (t === v ? ' selected' : '') + '>' + t + '</option>'; }).join('') + '</select>';
+    TIMES.map(function (t) {
+      var m = mins(t), tag = k === 'from' ? (m < WORK_FROM ? '（早出）' : m >= WORK_TO ? '（残業）' : '') : (m <= WORK_FROM ? '（早出）' : m > WORK_TO ? '（残業）' : '');
+      return '<option value="' + t + '"' + (t === v ? ' selected' : '') + '>' + t + tag + '</option>';
+    }).join('') + '</select>';
 }
 function applyDur(e) {   // 時刻を変えたら、売上の作業者の時間をその長さにそろえる（あとで±で直せる）
   if (e.t !== 'u') return;
@@ -464,7 +488,7 @@ function draw() {
   var box = $('entries'); box.innerHTML = '';
   $('empty').hidden = entries.length > 0;
   entries.sort(function (a, b) { var x = mins(a.from), y = mins(b.from); return (x === null ? 9999 : x) - (y === null ? 9999 : y); });
-  var prevEnd = null;
+  var prevEnd = entries.length ? WORK_FROM : null;   // 8時から最初の仕事までの空きも出す
   entries.forEach(function (e, i) {
     var st0 = mins(e.from);
     if (prevEnd !== null && st0 !== null && dur(hmOf(prevEnd), e.from) >= 0.5) {   // 空いている時間。押すとそこに足せる
@@ -480,7 +504,8 @@ function draw() {
     wrap.className = 'tl' + (e.t === 'u' ? ' u' : '');
     var el = document.createElement('div');
     el.className = 'entry' + (e.t === 'u' ? ' uri' : '');
-    var tline = '<div class="tline">' + timeSel(e.from, 'from') + '<span>〜</span>' + timeSel(e.to, 'to') + '<span class="dur">' + (dur(e.from, e.to) ? dur(e.from, e.to) + 'h' : '') + '</span></div>';
+    var ext = extraText(extra(e.from, e.to));
+    var tline = '<div class="tline">' + timeSel(e.from, 'from') + '<span>〜</span>' + timeSel(e.to, 'to') + '<span class="dur">' + (dur(e.from, e.to) ? dur(e.from, e.to) + 'h' : '') + (ext ? '<small>' + ext + '</small>' : '') + '</span></div>';
     var me = $('nm').value;
     var who = e.t === 'u' && e.enteredBy ? '<span class="who">' + esc(e.enteredBy) + 'が入力' + (e.updatedBy && e.updatedBy !== e.enteredBy ? '・' + esc(e.updatedBy) + 'が修正' : '') + (e.invoice === '作成済み' ? '・請求書作成済み' : '') + '</span>' : '';
     var head = '<div class="hd"><span class="tag ' + (e.t === 'u' ? 'uri">' : 'sagyo">') + (i + 1) + '．' + (e.t === 'u' ? '売上' : '作業') + '</span>' + who + '<button type="button" class="link" data-del>' + (e.t === 'u' && (e.picked || e.date && e.date < $('d').value) ? '閉じる（今日は作業なし）' : 'この行を消す') + '</button></div>' + (e.message ? '<div class="msg">' + esc(e.message) + '</div>' : '');
@@ -561,6 +586,17 @@ function draw() {
     wrap.appendChild(el);
     box.appendChild(wrap);
   });
+  if (entries.some(function (x) { return mins(x.to) !== null; }) && prevEnd < WORK_TO && dur(hmOf(prevEnd), hmOf(WORK_TO)) >= 0.5) {   // 18時までの空き
+    var g2 = document.createElement('div'); g2.className = 'tl gap';
+    var ef = hmOf(prevEnd), et = hmOf(WORK_TO);
+    g2.innerHTML = '<div class="gapbar">' + ef + '〜' + et + ' 空き <button type="button">＋売上</button><button type="button">＋作業</button></div>';
+    var gb2 = g2.querySelectorAll('button');
+    gb2[0].onclick = function () { addSale(ef, et); }; gb2[1].onclick = function () { addWork(ef, et); };
+    box.appendChild(g2);
+  }
+  var sum = daySummary();
+  $('daysum').hidden = !sum;
+  if (sum) $('daysum').innerHTML = 'この日 <b>' + sum.from + '〜' + sum.to + '　' + sum.h + 'h</b>' + (extraText(sum.ex) ? '（<span style="color:var(--red);font-weight:700">' + extraText(sum.ex) + '</span>）' : '');
 }
 
 $('save').onclick = function () {
