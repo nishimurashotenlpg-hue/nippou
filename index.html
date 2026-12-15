@@ -42,6 +42,12 @@ textarea{min-height:64px;resize:vertical}
 .openlist{display:flex;flex-direction:column;gap:6px}
 .openlist button{font:inherit;font-size:15px;text-align:left;border:1.5px solid var(--blue);border-radius:10px;padding:9px 12px;background:var(--blue-soft);color:var(--ink);cursor:pointer;display:flex;flex-direction:column}
 .openlist button small{font-size:12px;color:var(--muted)}
+.todolist .td{border:1.5px solid #d9c27a;border-radius:10px;padding:8px 10px;background:#fffaea;display:flex;flex-direction:column;gap:6px}
+.todolist .td small{font-size:12px;color:var(--muted)}
+.todolist .td .bt{display:flex;gap:6px}
+.todolist .td .bt button{flex:1;padding:6px 8px;font-size:14px;display:block;text-align:center}
+.todotag{display:flex;gap:8px;align-items:center;font-size:13px;background:#fffaea;border:1px solid #d9c27a;border-radius:8px;padding:5px 8px;margin:2px 0 6px}
+.todotag span{flex:1}
 .chips{display:flex;flex-wrap:wrap;gap:6px}
 .chips label{font-size:14px;border:1.5px solid var(--rule);border-radius:99px;padding:4px 10px;display:flex;gap:4px;align-items:center}
 .chips input{width:auto;margin:0}
@@ -141,6 +147,11 @@ hr{border:0;border-top:1px dashed var(--rule);margin:4px 0}
       <span class="label">続いている現場（継続中）　今日作業した現場を押すと開きます</span>
       <div class="openlist" id="openList"></div>
     </div>
+    <div class="field" id="todoField" hidden>
+      <span class="label">TODOから選ぶ　送るとTODOも「完了」（売上は「請求書」）になります</span>
+      <input id="todoQ" placeholder="お客様名・内容で探す（空なら自分の担当）">
+      <div class="openlist todolist" id="todoList"></div>
+    </div>
     <hr>
     <div class="grid2">
       <div class="field"><label class="label" for="tam">明日午前の予定</label><textarea id="tam"></textarea></div>
@@ -202,7 +213,7 @@ var run = (function () {
   }
   return make(null, null);
 })();
-var INIT = null, entries = [], dirty = false, OPEN = [];
+var INIT = null, entries = [], dirty = false, OPEN = [], TODOS = [], TODO_OPT = {};   // TODOS = [[ID, お客様, 内容, 担当, 期限]]
 var $ = function (id) { return document.getElementById(id); };
 function yen(n) { return n.toLocaleString('ja-JP') + '円'; }
 function esc(s) { return String(s == null ? '' : s).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
@@ -288,8 +299,11 @@ function suggest(listId, q) {
     INIT.items.forEach(function (i) { if (isJunkItem(i[0])) return; var n = normQ(i[0]), k = n.indexOf(t); if (k === 0) head.push(i[0]); else if (k > 0) mid.push(i[0]); });
     out = head.concat(mid).slice(0, 20).map(function (n) { return '<option value="' + esc(n) + '">'; });
   } else {
+    // TODOも候補に出す（選ぶとお客様・内容が入り、送るとTODOも進む 2026-12-15）
+    var th = TODOS.filter(function (x) { return normQ(x[1]).indexOf(t) !== -1 || normQ(x[2]).indexOf(t) !== -1; }).slice(0, 6);
+    out = th.map(function (x) { var v = todoOptValue(x); TODO_OPT[v] = x; return '<option value="' + esc(v) + '" label="TODO ' + esc(x[0]) + '">'; });
     var hit = INIT.customers.filter(function (c) { return normQ(c[0]).indexOf(t) !== -1 || normQ(c[2]).indexOf(t) !== -1; });
-    out = hit.slice(0, 20).map(function (c) { return '<option value="' + esc(c[0]) + '" label="' + esc((c[2] || '') + ' ' + c[1]) + '">'; });
+    out = out.concat(hit.slice(0, 20).map(function (c) { return '<option value="' + esc(c[0]) + '" label="' + esc((c[2] || '') + ' ' + c[1]) + '">'; }));
   }
   box.innerHTML = out.join('');
 }
@@ -339,10 +353,11 @@ function showDay(r) {
   $('tpm').value = n ? n['明日午後の予定'] : '';
   $('trb').value = n ? n['困りごと・連絡'] : '';
   entries = r.works.map(function (w) {
-    return { t: 's', slot: w['時間帯'], from: w['開始'] || '', to: w['終了'] || '', customer: w['お客様'] || '', text: w['作業内容'], categories: w['作業区分'] ? w['作業区分'].split(', ') : [], status: w['完了状況'] };
+    return { t: 's', slot: w['時間帯'], from: w['開始'] || '', to: w['終了'] || '', customer: w['お客様'] || '', text: w['作業内容'], categories: w['作業区分'] ? w['作業区分'].split(', ') : [], status: w['完了状況'], todo: w['TODO'] || '' };
   }).concat(r.sales.filter(function (s) { return !(s.status === '継続中' && s.date < $('d').value && !s.note); })
     .map(function (s) { s.t = 'u'; return s; }));
   OPEN = r.open || [];
+  TODOS = r.todos || [];
   draw();
   if (n) toast('この日の日報は送信済みです。直して送り直せます');
 }
@@ -456,8 +471,8 @@ $('histClose').onclick = function () { $('hist').hidden = true; $('f').hidden = 
 $('d').onchange = load;
 
 function newSale() { return { t: 'u', id: '', customer: '', code: '', work: '', note: '', status: '完了', hours: {}, parts: [{ name: '', qty: '1', price: '' }] }; }
-function addSale(from, to) { var s = withTime(newSale(), from, to); var me = $('nm').value; if (INIT.workers.indexOf(me) !== -1) s.hours[me] = dur(s.from, s.to) || 1; entries.push(s); dirty = true; draw(); }
-function addWork(from, to) { entries.push(withTime({ t: 's', slot: '', text: '', categories: [], status: 'すべて完了' }, from, to)); dirty = true; draw(); }
+function addSale(from, to) { var s = withTime(newSale(), from, to); var me = $('nm').value; if (INIT.workers.indexOf(me) !== -1) s.hours[me] = dur(s.from, s.to) || 1; entries.push(s); dirty = true; draw(); return s; }
+function addWork(from, to) { var w = withTime({ t: 's', slot: '', text: '', categories: [], status: 'すべて完了' }, from, to); entries.push(w); dirty = true; draw(); return w; }
 $('addU').onclick = function () { addSale(); };
 $('addS').onclick = function () { addWork(); };
 
@@ -483,8 +498,45 @@ function drawOpen() {
   });
 }
 
+/* TODOから選ぶ（2026-12-15 CEO）。作業で入れて「すべて完了」→TODOも完了、売上で入れて「完了」→TODOは請求書 */
+function todoOptValue(x) { return x[1] + '｜' + (x[2] || 'TODO') + '（' + x[0] + '）'; }
+function todoById(id) { return TODOS.filter(function (x) { return x[0] === id; })[0] || null; }
+function useTodo(e, x) {
+  e.todo = x[0];
+  e.customer = x[1];
+  if (e.t === 'u') { if (!e.work) e.work = x[2]; }
+  else if (!e.text) e.text = x[2] || x[1];
+  if (e.t === 'u') { var cd = INIT.customers.filter(function (c) { return normQ(c[0]) === normQ(x[1]); }); e.code = cd.length === 1 ? cd[0][1] : ''; }
+}
+function drawTodos() {
+  var used = {}; entries.forEach(function (e) { if (e.todo) used[e.todo] = 1; });
+  var me = $('nm').value, q = normQ($('todoQ').value);
+  var list = TODOS.filter(function (x) {
+    if (used[x[0]]) return false;
+    return q ? normQ(x[1]).indexOf(q) !== -1 || normQ(x[2]).indexOf(q) !== -1 : x[3] === me;
+  }).slice(0, 15);
+  $('todoField').hidden = !TODOS.length;
+  $('todoList').innerHTML = list.length ? list.map(function (x, i) {
+    return '<div class="td"><b>' + esc(x[1]) + (x[2] ? '　' + esc(x[2]) : '') + '</b><small>' + esc(x[0]) + (x[3] ? '・担当 ' + esc(x[3]) : '') + (x[4] ? '・期限 ' + esc(md(x[4].replace(/\//g, '-'))) : '') + '</small>' +
+      '<div class="bt"><button type="button" data-tu="' + i + '">売上で入れる</button><button type="button" data-ts="' + i + '">作業で入れる</button></div></div>';
+  }).join('') : '<small class="note">' + (q ? '見つかりません' : '自分の担当のTODOはありません。上の欄で探せます') + '</small>';
+  function add(i, kind) {
+    var x = list[i];
+    var e = kind === 'u' ? addSale() : addWork();
+    useTodo(e, x); draw();
+    var el = $('entries').children[entries.indexOf(e)] || null;
+    [].slice.call($('entries').children).forEach(function (c) { if (c.dataset.todo === x[0]) el = c; });
+    if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    toast(kind === 'u' ? '売上に入れました。「完了」で送ると、TODOは「請求書」になります' : '作業に入れました。「すべて完了」で送ると、TODOも完了になります', 5000);
+  }
+  $('todoList').querySelectorAll('[data-tu]').forEach(function (b) { b.onclick = function () { add(Number(b.dataset.tu), 'u'); }; });
+  $('todoList').querySelectorAll('[data-ts]').forEach(function (b) { b.onclick = function () { add(Number(b.dataset.ts), 's'); }; });
+}
+$('todoQ').oninput = drawTodos;
+
 function draw() {
   drawOpen();
+  drawTodos();
   var box = $('entries'); box.innerHTML = '';
   $('empty').hidden = entries.length > 0;
   entries.sort(function (a, b) { var x = mins(a.from), y = mins(b.from); return (x === null ? 9999 : x) - (y === null ? 9999 : y); });
@@ -564,7 +616,22 @@ function draw() {
       });
       el.querySelector('[data-addp]').onclick = function () { e.parts.push({ name: '', qty: '1', price: '' }); draw(); };
     }
-    el.querySelectorAll('[data-k]').forEach(function (inp) { inp.oninput = inp.onchange = function () { e[inp.dataset.k] = inp.value; dirty = true; }; });
+    if (e.todo) {   // TODOから選んだ仕事
+      var x0 = todoById(e.todo);
+      var tg = document.createElement('div'); tg.className = 'todotag';
+      tg.innerHTML = '<span>TODO ' + esc(e.todo) + (x0 && x0[2] ? '　' + esc(x0[2]) : '') + '<br><small>送ると TODO も「' + (e.t === 'u' ? (e.status === '継続中' ? '対応中' : '請求書') : (e.status === 'すべて完了' ? '完了' : /^継続中/.test(e.status || '') ? '対応中' : 'そのまま')) + '」</small></span><button type="button" class="link">外す</button>';
+      tg.querySelector('button').onclick = function () { e.todo = ''; dirty = true; draw(); };
+      el.insertBefore(tg, el.children[1] || null);
+      wrap.dataset.todo = e.todo;
+    }
+    el.querySelectorAll('[data-k]').forEach(function (inp) {
+      inp.oninput = inp.onchange = function () {
+        var x = inp.dataset.k === 'customer' ? TODO_OPT[inp.value] : null;
+        if (x) { useTodo(e, x); dirty = true; draw(); return; }   // 候補のTODOを選んだ
+        e[inp.dataset.k] = inp.value; dirty = true;
+        if (inp.dataset.k === 'status' && e.todo) draw();
+      };
+    });
     var ci = el.querySelector('[data-k="customer"]');
     if (ci) { ci.addEventListener('input', function () { suggest('custs', ci.value); }); ci.addEventListener('focus', function () { suggest('custs', ci.value); }); }
     el.querySelectorAll('[data-st]').forEach(function (b) { b.onclick = function () { e.status = b.dataset.st; dirty = true; draw(); }; });
@@ -611,7 +678,7 @@ $('save').onclick = function () {
     name: name, date: $('d').value, tomorrowAm: $('tam').value, tomorrowPm: $('tpm').value, trouble: $('trb').value,
     works: entries.filter(function (e) { return e.t === 's'; }).map(function (e) { return Object.assign({}, e, { slot: slotOf(e.from, e.to) || e.slot || '' }); }),
     sales: entries.filter(function (e) { return e.t === 'u'; }).map(function (e) {
-      return { id: e.id, baseUpdated: e.baseUpdated, customer: e.customer, code: e.code, work: e.work, note: e.note || '', status: e.status === '継続中' ? '継続中' : '完了', hours: e.hours, parts: e.parts, from: e.from || '', to: e.to || '' };
+      return { id: e.id, baseUpdated: e.baseUpdated, customer: e.customer, code: e.code, work: e.work, note: e.note || '', status: e.status === '継続中' ? '継続中' : '完了', hours: e.hours, parts: e.parts, from: e.from || '', to: e.to || '', todo: e.todo || '' };
     })
   };
   run.withSuccessHandler(function (r) {
@@ -621,8 +688,11 @@ $('save').onclick = function () {
       .map(function (s) { s.t = 'u'; return s; });
     entries = works.concat(sales);
     draw();
+    var tch = (r.todos || []).filter(function (t) { return t.changed; });
+    if (tch.length) { TODOS = TODOS.filter(function (x) { return !tch.some(function (t) { return t.id === x[0] && t.status !== '対応中'; }); }); }
     if (r.conflicts.length || r.duplicates.length) toast('確認が必要な売上があります（赤字）。直して、もう一度「日報を送る」を押してください', 7000);
-    else showDone(name, payload.date);
+    else { showDone(name, payload.date); if (tch.length) toast('TODOも ' + tch.map(function (t) { return t.id + '→' + t.status; }).join('・') + ' にしました', 6000); }
+    if (r.todoError) toast('TODOの更新に失敗しました（' + r.todoError + '）。TODOは手で直してください', 8000);
   }).withFailureHandler(fail).apiSubmit(KEY, payload);
 };
 window.onbeforeunload = function () { if (dirty) return '送信していない内容があります'; };
