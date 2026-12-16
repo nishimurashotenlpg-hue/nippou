@@ -42,12 +42,15 @@ textarea{min-height:64px;resize:vertical}
 .openlist{display:flex;flex-direction:column;gap:6px}
 .openlist button{font:inherit;font-size:15px;text-align:left;border:1.5px solid var(--blue);border-radius:10px;padding:9px 12px;background:var(--blue-soft);color:var(--ink);cursor:pointer;display:flex;flex-direction:column}
 .openlist button small{font-size:12px;color:var(--muted)}
-.todolist .td{border:1.5px solid #d9c27a;border-radius:10px;padding:8px 10px;background:#fffaea;display:flex;flex-direction:column;gap:6px}
-.todolist .td small{font-size:12px;color:var(--muted)}
-.todolist .td .bt{display:flex;gap:6px}
-.todolist .td .bt button{flex:1;padding:6px 8px;font-size:14px;display:block;text-align:center}
-.todotag{display:flex;gap:8px;align-items:center;font-size:13px;background:#fffaea;border:1px solid #d9c27a;border-radius:8px;padding:5px 8px;margin:2px 0 6px}
+:root{--todo-bg:#fff1c4;--todo-line:#b8912a;--todo-ink:#3a2c00}
+@media (prefers-color-scheme:dark){:root{--todo-bg:#3d3420;--todo-line:#b39543;--todo-ink:#f7e8b9}}
+.todotag{display:flex;gap:8px;align-items:center;font-size:14px;background:var(--todo-bg);color:var(--todo-ink);border:1.5px solid var(--todo-line);border-radius:8px;padding:6px 10px;margin:2px 0 6px}
 .todotag span{flex:1}
+.todotag small{color:inherit;opacity:.85}
+.todotag .link{color:var(--todo-ink)}
+.todolink select{font-size:15px;padding:7px 10px;border:1.5px dashed var(--todo-line);color:var(--muted)}
+#openSel{border-color:var(--blue)}
+#todoSel{border-color:var(--todo-line)}
 .chips{display:flex;flex-wrap:wrap;gap:6px}
 .chips label{font-size:14px;border:1.5px solid var(--rule);border-radius:99px;padding:4px 10px;display:flex;gap:4px;align-items:center}
 .chips input{width:auto;margin:0}
@@ -144,13 +147,14 @@ hr{border:0;border-top:1px dashed var(--rule);margin:4px 0}
       </div>
     </div>
     <div class="field" id="openField" hidden>
-      <span class="label">続いている現場（継続中）　今日作業した現場を押すと開きます</span>
-      <div class="openlist" id="openList"></div>
+      <label class="label" for="openSel">続いている現場（継続中）</label>
+      <select id="openSel"></select>
     </div>
     <div class="field" id="todoField" hidden>
-      <span class="label">TODOから選ぶ　送るとTODOも「完了」（売上は「請求書」）になります</span>
-      <input id="todoQ" placeholder="お客様名・内容で探す（空なら自分の担当）">
-      <div class="openlist todolist" id="todoList"></div>
+      <label class="label" for="todoSel">TODOから選ぶ</label>
+      <select id="todoSel"></select>
+      <div class="seg" id="todoAdd" hidden><button type="button" id="todoU">売上で入れる</button><button type="button" id="todoS">作業で入れる</button></div>
+      <small class="note">送るとTODOも「完了」（売上は「請求書」）になります。継続中の現場とTODOをつなぐときは、現場を開いて中の「TODOとつなぐ」で選びます。</small>
     </div>
     <hr>
     <div class="grid2">
@@ -476,29 +480,29 @@ function addWork(from, to) { var w = withTime({ t: 's', slot: '', text: '', cate
 $('addU').onclick = function () { addSale(); };
 $('addS').onclick = function () { addWork(); };
 
-/* 継続中の現場を選ぶ（お客様名などを打ち直さない 2026-11-21）。同じ売上の続きとして入る */
+/* 継続中の現場を選ぶ（お客様名などを打ち直さない 2026-11-21）。同じ売上の続きとして入る。2026-12-16 プルダウン化 */
 function drawOpen() {
   var have = {}; entries.forEach(function (e) { if (e.id) have[e.id] = 1; });
   var list = OPEN.filter(function (s) { return !have[s.id]; });
   $('openField').hidden = !list.length;
-  $('openList').innerHTML = list.map(function (s, i) {
-    var d = String(s.date || '').split('-');
-    return '<button type="button" data-open="' + i + '"><b>' + esc(s.customer) + (s.work ? '（' + esc(s.work) + '）' : '') + '</b>' +
-      '<small>' + (d[1] ? Number(d[1]) + '/' + Number(d[2]) + 'から継続中' : '継続中') + (hoursText(s.total || s.hours) ? '　合計 ' + esc(hoursText(s.total || s.hours)) : '') + '</small></button>';
+  $('openSel').innerHTML = '<option value="">現場を選ぶ（' + list.length + '件）</option>' + list.map(function (s, i) {
+    var d = String(s.date || '').split('-'), h = hoursText(s.total || s.hours);
+    return '<option value="' + i + '">' + esc(s.customer) + (s.work ? '（' + esc(s.work) + '）' : '') +
+      (d[1] ? '　' + Number(d[1]) + '/' + Number(d[2]) + '〜' : '') + (h ? '　計' + esc(h) : '') + (s.todo ? '　TODO' : '') + '</option>';
   }).join('');
-  $('openList').querySelectorAll('[data-open]').forEach(function (b) {
-    b.onclick = function () {
-      var s = JSON.parse(JSON.stringify(list[Number(b.dataset.open)])); s.t = 'u'; s.note = ''; s.picked = true;
-      s.hours = s.hours || {}; if (!s.parts || !s.parts.length) s.parts = [{ name: '', qty: '1', price: '' }];
-      if (!s.from) { withTime(s); var me = $('nm').value; if (INIT.workers.indexOf(me) !== -1 && !s.hours[me]) s.hours[me] = dur(s.from, s.to) || 1; }
-      entries.push(s); dirty = true; draw();
-      var els = $('entries').children; if (els.length) els[els.length - 1].scrollIntoView({ behavior: 'smooth', block: 'start' });
-      toast('続きの現場を入れました。この日の作業者・時間・部材を入れてください（合計は請求書を作るときに足します）', 5000);
-    };
-  });
+  $('openSel').onchange = function () {
+    if (this.value === '') return;
+    var s = JSON.parse(JSON.stringify(list[Number(this.value)])); s.t = 'u'; s.note = ''; s.picked = true;
+    s.hours = s.hours || {}; if (!s.parts || !s.parts.length) s.parts = [{ name: '', qty: '1', price: '' }];
+    if (!s.from) { withTime(s); var me = $('nm').value; if (INIT.workers.indexOf(me) !== -1 && !s.hours[me]) s.hours[me] = dur(s.from, s.to) || 1; }
+    entries.push(s); dirty = true; draw();
+    var els = $('entries').children; if (els.length) els[els.length - 1].scrollIntoView({ behavior: 'smooth', block: 'start' });
+    toast('続きの現場を入れました。この日の作業者・時間・部材を入れてください（合計は請求書を作るときに足します）', 5000);
+  };
 }
 
-/* TODOから選ぶ（2026-12-15 CEO）。作業で入れて「すべて完了」→TODOも完了、売上で入れて「完了」→TODOは請求書 */
+/* TODOから選ぶ（2026-12-15 CEO）。作業で入れて「すべて完了」→TODOも完了、売上で入れて「完了」→TODOは請求書。
+   2026-12-16 プルダウン化＋継続中の現場にもTODOをつなげる（各仕事の「TODOとつなぐ」） */
 function todoOptValue(x) { return x[1] + '｜' + (x[2] || 'TODO') + '（' + x[0] + '）'; }
 function todoById(id) { return TODOS.filter(function (x) { return x[0] === id; })[0] || null; }
 function useTodo(e, x) {
@@ -508,31 +512,47 @@ function useTodo(e, x) {
   else if (!e.text) e.text = x[2] || x[1];
   if (e.t === 'u') { var cd = INIT.customers.filter(function (c) { return normQ(c[0]) === normQ(x[1]); }); e.code = cd.length === 1 ? cd[0][1] : ''; }
 }
-function drawTodos() {
-  var used = {}; entries.forEach(function (e) { if (e.todo) used[e.todo] = 1; });
-  var me = $('nm').value, q = normQ($('todoQ').value);
-  var list = TODOS.filter(function (x) {
-    if (used[x[0]]) return false;
-    return q ? normQ(x[1]).indexOf(q) !== -1 || normQ(x[2]).indexOf(q) !== -1 : x[3] === me;
-  }).slice(0, 15);
-  $('todoField').hidden = !TODOS.length;
-  $('todoList').innerHTML = list.length ? list.map(function (x, i) {
-    return '<div class="td"><b>' + esc(x[1]) + (x[2] ? '　' + esc(x[2]) : '') + '</b><small>' + esc(x[0]) + (x[3] ? '・担当 ' + esc(x[3]) : '') + (x[4] ? '・期限 ' + esc(md(x[4].replace(/\//g, '-'))) : '') + '</small>' +
-      '<div class="bt"><button type="button" data-tu="' + i + '">売上で入れる</button><button type="button" data-ts="' + i + '">作業で入れる</button></div></div>';
-  }).join('') : '<small class="note">' + (q ? '見つかりません' : '自分の担当のTODOはありません。上の欄で探せます') + '</small>';
-  function add(i, kind) {
-    var x = list[i];
-    var e = kind === 'u' ? addSale() : addWork();
-    useTodo(e, x); draw();
-    var el = $('entries').children[entries.indexOf(e)] || null;
-    [].slice.call($('entries').children).forEach(function (c) { if (c.dataset.todo === x[0]) el = c; });
-    if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
-    toast(kind === 'u' ? '売上に入れました。「完了」で送ると、TODOは「請求書」になります' : '作業に入れました。「すべて完了」で送ると、TODOも完了になります', 5000);
-  }
-  $('todoList').querySelectorAll('[data-tu]').forEach(function (b) { b.onclick = function () { add(Number(b.dataset.tu), 'u'); }; });
-  $('todoList').querySelectorAll('[data-ts]').forEach(function (b) { b.onclick = function () { add(Number(b.dataset.ts), 's'); }; });
+function linkTodo(e, x) {   // すでにお客様が入っている仕事（継続中の現場など）は中身を変えずにTODOだけつなぐ
+  if (!String(e.customer || '').trim()) { useTodo(e, x); return; }
+  e.todo = x[0];
+  if (e.t === 'u') { if (!e.work) e.work = x[2]; } else if (!e.text) e.text = x[2] || x[1];
 }
-$('todoQ').oninput = drawTodos;
+function freeTodos() {
+  var used = {}; entries.forEach(function (e) { if (e.todo) used[e.todo] = 1; });
+  return TODOS.filter(function (x) { return !used[x[0]]; });
+}
+function todoOptions(list, head) {
+  var me = $('nm').value;
+  function opts(a) {
+    return a.map(function (x) {
+      return '<option value="' + esc(x[0]) + '">' + esc(x[1]) + (x[2] ? '｜' + esc(x[2]) : '') +
+        (x[4] ? '（' + esc(md(String(x[4]).replace(/\//g, '-'))) + 'まで）' : '') + (x[3] && x[3] !== me ? '　' + esc(x[3]) : '') + '</option>';
+    }).join('');
+  }
+  var mine = list.filter(function (x) { return x[3] === me; }), other = list.filter(function (x) { return x[3] !== me; });
+  return '<option value="">' + head + '</option>' + (mine.length ? '<optgroup label="自分の担当">' + opts(mine) + '</optgroup>' : '') +
+    (other.length ? '<optgroup label="ほかの人・担当なし">' + opts(other) + '</optgroup>' : '');
+}
+function drawTodos() {
+  var list = freeTodos(), cur = $('todoSel').value;
+  $('todoField').hidden = !list.length;
+  $('todoSel').innerHTML = todoOptions(list, 'TODOを選ぶ（' + list.length + '件）');
+  if (cur && list.some(function (x) { return x[0] === cur; })) $('todoSel').value = cur;
+  $('todoAdd').hidden = !$('todoSel').value;
+}
+$('todoSel').onchange = function () { $('todoAdd').hidden = !this.value; };
+function addTodo(kind) {
+  var x = todoById($('todoSel').value); if (!x) return;
+  $('todoSel').value = '';
+  var e = kind === 'u' ? addSale() : addWork();
+  useTodo(e, x); draw();
+  var el = null;
+  [].slice.call($('entries').children).forEach(function (c) { if (c.dataset.todo === x[0]) el = c; });
+  if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  toast(kind === 'u' ? '売上に入れました。「完了」で送ると、TODOは「請求書」になります' : '作業に入れました。「すべて完了」で送ると、TODOも完了になります', 5000);
+}
+$('todoU').onclick = function () { addTodo('u'); };
+$('todoS').onclick = function () { addTodo('s'); };
 
 function draw() {
   drawOpen();
@@ -623,6 +643,11 @@ function draw() {
       tg.querySelector('button').onclick = function () { e.todo = ''; dirty = true; draw(); };
       el.insertBefore(tg, el.children[1] || null);
       wrap.dataset.todo = e.todo;
+    } else if (freeTodos().length) {   // 継続中の現場などにあとからTODOをつなぐ（2026-12-16）
+      var lk = document.createElement('div'); lk.className = 'todolink';
+      lk.innerHTML = '<select aria-label="TODOとつなぐ">' + todoOptions(freeTodos(), 'TODOとつなぐ（なければそのまま）') + '</select>';
+      lk.querySelector('select').onchange = function () { var x = todoById(this.value); if (!x) return; linkTodo(e, x); dirty = true; draw(); };
+      el.insertBefore(lk, el.children[1] || null);
     }
     el.querySelectorAll('[data-k]').forEach(function (inp) {
       inp.oninput = inp.onchange = function () {
