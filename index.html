@@ -133,8 +133,8 @@ hr{border:0;border-top:1px dashed var(--rule);margin:4px 0}
       <div class="field"><label class="label" for="nm">氏名</label><select id="nm"></select></div>
       <div class="field"><label class="label" for="d">日付</label><input id="d" type="date"></div>
     </div>
-    <button type="button" class="second" id="openHist">これまでの入力を見る・直す</button>
-    <button type="button" class="second" id="openView">みんなの情報を見る（進行表・売上・日報）</button>
+    <button type="button" class="second" id="openHist">前の入力を直す</button>
+    <button type="button" class="second" id="openView" hidden>みんなの情報を見る（進行表・売上・日報）</button>
     <h2>今日の仕事（1日の流れ）</h2>
     <p class="note" id="empty">下のボタンで、朝からの仕事を順に足してください。開始・終了の時刻を入れると時間が出ます（勤務は8〜18時。12〜13時の昼休みは引きます。前後は早出・残業として出ます）。</p>
     <p class="daysum" id="daysum" hidden></p>
@@ -165,7 +165,7 @@ hr{border:0;border-top:1px dashed var(--rule);margin:4px 0}
     <button type="button" class="primary" id="save">日報を送る</button>
   </form>
   <section class="card" id="hist" hidden>
-    <div class="hbar"><h2 id="histWho">これまでの入力</h2><button type="button" class="link" id="histClose">閉じる</button></div>
+    <div class="hbar"><h2 id="histWho">前の入力を直す</h2><button type="button" class="link" id="histClose">閉じる</button></div>
     <p class="note">日付を押すと、その日の日報を開きます。直して「日報を送る」を押せば上書きされます。</p>
     <ul class="hlist" id="histList"></ul>
     <button type="button" class="add" id="histMore">もっと前を見る</button>
@@ -376,7 +376,7 @@ function openHist() {
   if (dirty && !openHist.ok) { openHist.ok = true; return toast('送信していない内容があります。もう一度押すと一覧を開きます（入力中の内容は消えます）', 5000); }
   openHist.ok = false;
   $('f').hidden = true; $('done').hidden = true; $('hist').hidden = false;
-  $('histWho').textContent = name + 'さんのこれまでの入力';
+  $('histWho').textContent = name + 'さんの前の入力';
   $('histList').innerHTML = '<li class="note">読み込み中…</li>';
   window.scrollTo(0, 0);
   run.withSuccessHandler(function (rows) {
